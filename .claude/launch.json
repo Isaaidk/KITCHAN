@@ -6,6 +6,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "backend",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd kitchan-backend && set PYTHONUTF8=1&& ..\\..\\KITCHAN\\kitchan-backend\\venv\\Scripts\\python.exe -m uvicorn src.kitchan.main:app --host 127.0.0.1 --port 8000"],
+      "port": 8000
     }
   ]
 }

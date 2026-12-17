@@ -1,3 +1,5 @@
+import logging
+
 from src.kitchan.modules.integraciones.uber.domain.ports import (
     UberTokenCachePort,
     UberApiPort,
@@ -9,6 +11,11 @@ from src.kitchan.modules.integraciones.uber.domain.models import (
 from src.kitchan.modules.integraciones.core.domain.inter_module_ports import (
     OrderDispatcherPort,
 )
+
+logger = logging.getLogger(__name__)
+
+# Estados en los que Uber ya no considera abierto el pedido.
+ESTADOS_CERRADOS_UBER = {"DENIED", "CANCELED", "FAILED"}
 from src.kitchan.modules.integraciones.uber.domain.ports import (
     UberTokenCachePort,
     UberApiPort,
@@ -89,6 +96,30 @@ class UberOrderUseCase:
         )
         return True
 
+    async def _asegurar_cerrado_en_uber(
+        self, order_id: str, token: str, explanation: str
+    ) -> None:
+        """deny_pos_order responde 204 aunque el pedido siga en CREATED (visto en
+        el sandbox: el cliente seguía viendo "Pedido recibido"). Si Uber no lo
+        cerró, se cancela con el endpoint de cancel, que sí lo cierra."""
+        try:
+            detalle = await self.uber_api.get_order_details(order_id, token)
+        except Exception:
+            logger.warning(
+                "No se pudo confirmar en Uber el estado del pedido %s", order_id
+            )
+            return
+        if detalle.get("current_state") in ESTADOS_CERRADOS_UBER:
+            return
+        logger.warning(
+            "Uber dejó el pedido %s en %s tras rechazarlo; se cancela",
+            order_id,
+            detalle.get("current_state"),
+        )
+        await self.uber_api.cancel_order(
+            order_id, token, "OTHER", explanation or "Cancelado desde KITCHAN"
+        )
+
     async def deny_order_in_uber(
         self, order_id: str, restaurante_id: str, reason: str, explanation: str
     ) -> bool:
@@ -100,6 +131,7 @@ class UberOrderUseCase:
 
         # 2. Ejecutamos el rechazo
         await self.uber_api.deny_order(order_id, token, reason, explanation)
+        await self._asegurar_cerrado_en_uber(order_id, token, explanation)
 
         print(f"❌ [NEGOCIO] Orden {order_id} rechazada en Uber. Razón: {explanation}")
 

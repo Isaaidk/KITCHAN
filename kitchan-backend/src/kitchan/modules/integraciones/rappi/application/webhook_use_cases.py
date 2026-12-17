@@ -1,10 +1,10 @@
 """Caso de uso de la integración Rappi: procesa los webhooks que Rappi envía
 (NEW_ORDER y ORDER_EVENT_CANCEL). Es el equivalente arquitectónico a
-UberWebhookUseCase / PedidosYaOrderDispatchUseCase.
+UberWebhookUseCase.
 
 Diferencias de transporte con las otras integraciones:
 - Con Uber, el webhook solo avisa y hay que descargar el pedido; Rappi
-  entrega el pedido completo en el body de NEW_ORDER (como PedidosYa).
+  entrega el pedido completo en el body de NEW_ORDER.
 - Rappi configura una URL por evento, así que cada evento tiene su propio
   método en vez de un único dispatcher por `event_type`.
 """
@@ -12,6 +12,9 @@ Diferencias de transporte con las otras integraciones:
 from src.kitchan.modules.integraciones.core.domain.entities import (
     KitchanOrderDTO,
     KitchanOrderItem,
+)
+from src.kitchan.modules.integraciones.core.domain.metodos_pago import (
+    normalizar_metodo_pago,
 )
 from src.kitchan.modules.integraciones.core.domain.inter_module_ports import (
     OrderDispatcherPort,
@@ -61,6 +64,7 @@ class RappiWebhookUseCase:
             items=items_kitchan,
             total=payload.order_detail.totals.total_order,
             estado="NUEVA",
+            metodo_pago=normalizar_metodo_pago(payload.order_detail.payment_method),
         )
 
     async def procesar_nuevo_pedido(self, payload: RappiOrderPayload) -> bool:

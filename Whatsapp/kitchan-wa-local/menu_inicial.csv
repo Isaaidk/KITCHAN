@@ -1,0 +1,9 @@
+id,title,description,price,currency,image_link,stock,available
+VSC-001,Café Americano,Espresso con agua caliente.,2.5,USD,https://easycdn.es/4/i/cafe-americano-como-prepararlo-variedad-utilizar_18774.webp,14,1
+VSC-002,Cappuccino Clásico,"Espresso, leche vaporizada y espuma.",3.5,USD,https://homtone.com/cdn/shop/articles/20250508103140.png?v=1746671751,14,1
+VSC-003,Latte Vainilla,"Espresso, leche y sirope de vainilla.",3.75,USD,https://dfrnt.coffee/cdn/shop/articles/descubre-como-preparar-un-latte-de-vainilla-perfecto-en-casa-738665.png?v=1786044540,15,1
+VSC-004,Mocha Frio,"Espresso, leche, chocolate y hielo.",4.25,USD,https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRovXCJjpc-LKmfLz2T5pT4o3VatBIkYiYt7V032EZECg&s=10,18,1
+VSC-005,Espresso Doble,Doble carga de café puro e intenso.,2.0,USD,https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSp3eueufTPoortPg3jzZCWn7AF7ma_BqlyP-x4qooNBQ&s=10,20,1
+VSC-006,Macchiato Caramelo,Espresso con espuma y caramelo.,3.25,USD,https://gatherforbread.com/wp-content/uploads/2017/04/Iced-Caramel-Macchiato-16-683x1024-1.jpg,18,1
+VSC-007,Frappé de Chocolate,Bebida helada licuada de chocolate.,4.5,USD,https://i.pinimg.com/736x/47/f2/3d/47f23dc41ecbb86bf4c199dd2ea4052e.jpg,15,1
+VSC-008,Té Chai Latte,Té negro especiado con leche.,3.5,USD,https://content.elmueble.com/medio/2025/05/08/te-chai-latte_92d68df8_250508122330_900x900.webp,16,1

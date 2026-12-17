@@ -1,7 +1,7 @@
 """Infraestructura de Pedidos: adaptador puente que implementa el puerto
 compartido de integraciones (OrderDispatcherPort), traduciendo el DTO neutral
 al modelo de dominio de Pedidos. Es el único punto donde una integración
-(Uber, PedidosYa, ...) toca el modelo genérico del sistema.
+(Uber, Rappi, ...) toca el modelo genérico del sistema.
 """
 
 from src.kitchan.modules.integraciones.core.domain.inter_module_ports import (
@@ -52,6 +52,11 @@ class PedidosIntegracionesAdapter(OrderDispatcherPort):
             items=items_core,
             total=order_dto.total,
             estado=EstadoPedido.NUEVA,
+            metodo_pago=order_dto.metodo_pago,
+            nota_cliente=order_dto.nota_cliente,
+            telefono_cliente=order_dto.telefono_cliente,
+            tipo_entrega=order_dto.tipo_entrega,
+            direccion_entrega=order_dto.direccion_entrega,
         )
 
         print(f"🌉 [PUENTE] Traducción completada. Enviando a Cocina Central...")
@@ -60,6 +65,34 @@ class PedidosIntegracionesAdapter(OrderDispatcherPort):
         pedido_id = await self.use_case.ejecutar(pedido_core)
 
         return pedido_id
+
+    async def dispatch_order_items_update(self, order_dto: KitchanOrderDTO) -> bool:
+        repositorio = self.use_case.repository
+        pedido = await repositorio.buscar_por_id_externo(
+            order_dto.plataforma, order_dto.id_externo
+        )
+        if pedido is None or str(pedido.restaurante_id) != str(
+            order_dto.restaurante_id
+        ):
+            return False
+        items = [
+            PedidoItem(
+                nombre=item.nombre,
+                cantidad=item.cantidad,
+                precio_unitario=item.precio_unitario,
+                notas=item.notas_especiales,
+            )
+            for item in order_dto.items
+        ]
+        if not await repositorio.actualizar_items_pendiente(
+            pedido.id, items, order_dto.total
+        ):
+            return False
+        if self.use_case.notificador is not None:
+            await self.use_case.notificador.notificar_pedido_actualizado(
+                await repositorio.buscar_por_id(pedido.id)
+            )
+        return True
 
     async def dispatch_order_status_update(
         self, origen: str, id_externo: str, nuevo_estado: str

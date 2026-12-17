@@ -6,7 +6,7 @@ import { moneda } from "../../shared/utils/formato";
 import { ETIQUETA_FACTURA } from "../facturacion/facturacionApi";
 import { useFacturaPedido } from "../facturacion/useFacturaPedido";
 import CancelarPedidoModal from "./CancelarPedidoModal";
-import { colorVarEstado, ETIQUETA_ESTADO, infoCanal } from "./estadoUtils";
+import { colorVarEstado, ETIQUETA_ESTADO, infoCanal, nombreMetodoPago } from "./estadoUtils";
 import { usePedidoAcciones } from "./usePedidoAcciones";
 import styles from "./OrderDetailModal.module.css";
 
@@ -31,7 +31,8 @@ export default function OrderDetailModal({ pedido, onClose }: Props) {
     facturando,
     facturar,
   } = useFacturaPedido(pedido.id);
-  const facturable = pedido.estado === "LISTA" || pedido.estado === "ENTREGADA";
+  // Solo se factura al entregar: es un estado final y ya no se puede cancelar.
+  const facturable = pedido.estado === "ENTREGADA";
   const cancelado = pedido.estado === "CANCELADA";
   const indiceActual = PASOS.indexOf(pedido.estado);
   // Porcentaje de la línea de progreso entre el primer y el último paso.
@@ -83,6 +84,12 @@ export default function OrderDetailModal({ pedido, onClose }: Props) {
           <Icon name="reloj" size={13} />
           <time dateTime={pedido.fecha_creacion}>{formatoFechaHora.format(new Date(pedido.fecha_creacion))}</time>
         </span>
+        {pedido.metodo_pago && (
+          <span className={styles.dato}>
+            <Icon name="dinero" size={13} />
+            Pago: {nombreMetodoPago(pedido.metodo_pago)}
+          </span>
+        )}
         {pedido.estado_entrega && (
           <span className={styles.dato}>
             <Icon name="tienda" size={13} />
@@ -170,6 +177,39 @@ export default function OrderDetailModal({ pedido, onClose }: Props) {
         </div>
       )}
 
+      {(pedido.telefono_cliente || pedido.tipo_entrega || pedido.direccion_entrega) && (
+        <dl className={styles.entrega} aria-label="Contacto y entrega">
+          {pedido.tipo_entrega && (
+            <div>
+              <dt>Entrega</dt>
+              <dd>{pedido.tipo_entrega === "DOMICILIO" ? "A domicilio" : "Retira en el restaurante"}</dd>
+            </div>
+          )}
+          {pedido.tipo_entrega === "DOMICILIO" && !pedido.direccion_entrega && (
+            <div>
+              <dt>Dirección</dt>
+              <dd>No indicada</dd>
+            </div>
+          )}
+          {pedido.direccion_entrega && (
+            <div>
+              <dt>Dirección</dt>
+              <dd>{pedido.direccion_entrega}</dd>
+            </div>
+          )}
+          {pedido.telefono_cliente && (
+            <div>
+              <dt>Teléfono</dt>
+              <dd translate="no">
+                <a href={`https://wa.me/${pedido.telefono_cliente.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">
+                  +{pedido.telefono_cliente.replace(/\D/g, "")}
+                </a>
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+
       {pedido.nota_cliente && (
         <div className={styles.notaCliente}>
           <Icon name="nota" size={16} />
@@ -218,7 +258,7 @@ export default function OrderDetailModal({ pedido, onClose }: Props) {
               aria-live="polite"
             >
               {cargandoFactura && "Consultando…"}
-              {!cargandoFactura && !factura && (facturable ? "Sin facturar" : "Se factura cuando el pedido esté listo")}
+              {!cargandoFactura && !factura && (facturable ? "Sin facturar" : "Se factura cuando el pedido esté entregado")}
               {factura && ETIQUETA_FACTURA[factura.estado]}
             </div>
             {factura?.numero_autorizacion && (
