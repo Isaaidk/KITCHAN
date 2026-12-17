@@ -12,12 +12,6 @@
       "runtimeExecutable": "cmd",
       "runtimeArgs": ["/c", "cd kitchan-backend && set PYTHONUTF8=1&& ..\\..\\KITCHAN\\kitchan-backend\\venv\\Scripts\\python.exe -m uvicorn src.kitchan.main:app --host 127.0.0.1 --port 8000"],
       "port": 8000
-    },
-    {
-      "name": "api-rappi-falsa",
-      "runtimeExecutable": "cmd",
-      "runtimeArgs": ["/c", "cd kitchan-backend && set PYTHONUTF8=1&& ..\\..\\KITCHAN\\kitchan-backend\\venv\\Scripts\\python.exe -m uvicorn scripts.simulador_rappi.api_rappi_falsa:app --port 8010"],
-      "port": 8010
     }
   ]
 }

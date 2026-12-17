@@ -70,9 +70,7 @@ class WhatsAppWebhookUseCase:
 
     async def actualizar_pedido(self, payload: WhatsAppOrderPayload) -> bool:
         """Reemplaza productos y total; solo si el pedido sigue pendiente."""
-        restaurante_id = await self.store_mapping.get_restaurante_id(
-            payload.store_id
-        )
+        restaurante_id = await self.store_mapping.get_restaurante_id(payload.store_id)
         if not restaurante_id:
             return False
         pedido = self.map_whatsapp_to_kitchan(payload, restaurante_id)
