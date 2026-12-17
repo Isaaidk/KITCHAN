@@ -82,27 +82,18 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
 }
 
+/* El fondo teñido llega hasta la proporción frente al primero. */
 .puesto {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 10px;
-}
-
-.posicion {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--color-primary-soft);
-  font-size: 0.78rem;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-primary);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, var(--color-primary-soft) var(--parte), transparent 0);
 }
 
 .puestoNombre {
@@ -125,36 +116,19 @@
   font-weight: 800;
 }
 
-.barraFondo {
-  grid-column: 2 / -1;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--color-surface-muted);
-  overflow: hidden;
+.menos {
+  gap: 0;
 }
 
-.barraRelleno {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--color-primary);
-  transform-origin: left;
-  animation: barra-crece 700ms var(--ease-out) both;
+.menos .puesto {
+  padding: 10px 2px;
+  border-radius: 0;
+  background: none;
+  border-bottom: 1px solid var(--color-border);
 }
 
-.menos .posicion {
-  background: var(--color-amber-soft);
-  color: var(--color-warning);
-}
-
-.menos .barraRelleno {
-  background: var(--color-amber);
-}
-
-@keyframes barra-crece {
-  from {
-    transform: scaleX(0);
-  }
+.menos .puesto:last-child {
+  border-bottom: none;
 }
 
 @media (max-width: 900px) {
