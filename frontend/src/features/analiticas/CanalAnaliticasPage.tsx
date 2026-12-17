@@ -296,11 +296,7 @@ export default function CanalAnaliticasPage() {
           <div className={compartido.vacio}>
             <CanalLogo canal={canal.codigo} color={color} nombre={nombre} size={44} />
             <span className={compartido.vacioTitulo}>Sin pedidos de {nombre} en este periodo</span>
-            <span>
-              {canal.codigo === "WHATSAPP"
-                ? "WhatsApp todavía no está conectado a KITCHAN; cuando entren pedidos por ahí verás sus datos aquí."
-                : "Prueba con un rango más amplio o espera a que lleguen pedidos de este canal."}
-            </span>
+            <span>Prueba con un rango más amplio o espera a que lleguen pedidos de este canal.</span>
           </div>
         </div>
       )}
