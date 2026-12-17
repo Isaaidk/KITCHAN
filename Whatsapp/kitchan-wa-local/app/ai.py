@@ -74,7 +74,7 @@ async def reply(history: list[dict], products: list[dict], cart: list[tuple] | N
     for attempt, model in enumerate([GEMINI_MODEL, GEMINI_MODEL, GEMINI_FALLBACK_MODEL]):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=10) as client:
                 r = await client.post(url, headers={"x-goog-api-key": GEMINI_API_KEY}, json=body)
             if r.status_code in (429, 500, 502, 503, 504):
                 log.warning("Gemini %s respondió %s (intento %s)", model, r.status_code, attempt + 1)
@@ -84,6 +84,8 @@ async def reply(history: list[dict], products: list[dict], cart: list[tuple] | N
             data = json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
             data.setdefault("action", "none")
             return data
+        except httpx.TimeoutException:
+            log.warning("Gemini %s no respondió a tiempo (intento %s)", model, attempt + 1)
         except Exception:
             log.exception("Gemini falló con %s", model)
             return None

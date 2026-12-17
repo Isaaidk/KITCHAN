@@ -325,3 +325,57 @@ async def test_acciones_kds_sin_usuario_401(client):
     for accion in ("accept", "ready"):
         r = await client.post(f"/api/v1/integraciones/whatsapp/orders/WA-Z/{accion}")
         assert r.status_code == 401
+
+
+# ---------------- agregar productos a un pedido pendiente ----------------
+async def _actualizar(client, payload):
+    body = json.dumps(payload).encode()
+    return await client.post(
+        URL.replace("new-order", "update-order"),
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            HEADER: firmar(SECRETO, body),
+        },
+    )
+
+
+def _ampliado(order_id: str) -> dict:
+    payload = _payload(order_id) | {"total": 8.5}
+    payload["items"] = payload["items"] + [
+        {"name": "Té", "quantity": 1, "unit_price": 3.5}
+    ]
+    return payload
+
+
+@pytest.mark.asyncio
+async def test_agregar_productos_a_pedido_pendiente(client, db_session):
+    await _post(client, _payload("WA-ADD"))
+
+    assert (await _actualizar(client, _ampliado("WA-ADD"))).status_code == 200
+
+    db_session.expire_all()
+    pedido = await PostgresPedidoRepository(session=db_session).buscar_por_id_externo(
+        "WHATSAPP", "WA-ADD"
+    )
+    assert [i.nombre for i in pedido.items] == ["Café", "Té"]
+    assert pedido.total == 8.5
+    assert pedido.estado == EstadoPedido.NUEVA
+
+
+@pytest.mark.asyncio
+async def test_no_se_agrega_a_pedido_ya_aceptado(client, db_session):
+    await _post(client, _payload("WA-LOCK"))
+    repo = PostgresPedidoRepository(session=db_session)
+    pedido = await repo.buscar_por_id_externo("WHATSAPP", "WA-LOCK")
+    await repo.actualizar_estado(pedido.id, EstadoPedido.EN_PREPARACION.value)
+
+    assert (await _actualizar(client, _ampliado("WA-LOCK"))).status_code == 409
+
+    db_session.expire_all()
+    assert (await repo.buscar_por_id(pedido.id)).total == 5.0
+
+
+@pytest.mark.asyncio
+async def test_actualizar_pedido_inexistente_409(client):
+    assert (await _actualizar(client, _ampliado("WA-NADA"))).status_code == 409

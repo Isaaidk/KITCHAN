@@ -1,6 +1,8 @@
 """Infraestructura de WhatsApp: endpoint que recibe los pedidos del bot.
 
 - NEW_ORDER -> POST /api/v1/integraciones/whatsapp/webhook/new-order
+- UPDATE_ORDER -> POST /api/v1/integraciones/whatsapp/webhook/update-order
+  (el cliente agrega productos a un pedido que sigue en NUEVA)
 
 El bot es un servicio independiente: firma cada request con
 WHATSAPP_BOT_SECRET (ver security/signature_validator.py). El pedido queda en
@@ -53,11 +55,7 @@ def get_webhook_use_case(
     )
 
 
-@router.post("/new-order")
-async def whatsapp_new_order(
-    valid_body: bytes = Depends(validar_firma_whatsapp),
-    use_case: WhatsAppWebhookUseCase = Depends(get_webhook_use_case),
-):
+def _leer_payload(valid_body: bytes) -> WhatsAppOrderPayload:
     try:
         payload = WhatsAppOrderPayload(**json.loads(valid_body))
     except Exception as error:
@@ -69,6 +67,15 @@ async def whatsapp_new_order(
                 "mensaje": "El payload no coincide con WhatsAppOrderPayload",
             },
         )
+    return payload
+
+
+@router.post("/new-order")
+async def whatsapp_new_order(
+    valid_body: bytes = Depends(validar_firma_whatsapp),
+    use_case: WhatsAppWebhookUseCase = Depends(get_webhook_use_case),
+):
+    payload = _leer_payload(valid_body)
 
     try:
         registrado = await use_case.procesar_nuevo_pedido(payload)
@@ -90,4 +97,21 @@ async def whatsapp_new_order(
             },
         )
 
+    return {"status": "success"}
+
+
+@router.post("/update-order")
+async def whatsapp_update_order(
+    valid_body: bytes = Depends(validar_firma_whatsapp),
+    use_case: WhatsAppWebhookUseCase = Depends(get_webhook_use_case),
+):
+    payload = _leer_payload(valid_body)
+    if not await use_case.actualizar_pedido(payload):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "ORDER_NOT_PENDING",
+                "mensaje": "El pedido no existe o ya no está pendiente",
+            },
+        )
     return {"status": "success"}

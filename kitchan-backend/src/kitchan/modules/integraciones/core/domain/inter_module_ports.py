@@ -19,6 +19,14 @@ class OrderDispatcherPort(ABC):
         pass
 
     @abstractmethod
+    async def dispatch_order_items_update(self, order: KitchanOrderDTO) -> bool:
+        """
+        Reemplaza productos y total de un pedido que sigue pendiente (NUEVA) y
+        pertenece a order.restaurante_id. Retorna False si no se pudo.
+        """
+        pass
+
+    @abstractmethod
     async def order_already_exists(self, origen: str, id_externo: str) -> bool:
         """
         Permite a una integración comprobar, antes de despachar, si un pedido

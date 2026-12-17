@@ -25,6 +25,7 @@ KITCHAN_API_URL = os.getenv("KITCHAN_API_URL", "http://127.0.0.1:8000").strip().
 BOT_SECRET = os.getenv("KITCHAN_BOT_SECRET", "").strip()
 STORE_ID = os.getenv("KITCHAN_STORE_ID", "default").strip() or "default"
 NEW_ORDER_URL = f"{KITCHAN_API_URL}/api/v1/integraciones/whatsapp/webhook/new-order"
+UPDATE_ORDER_URL = f"{KITCHAN_API_URL}/api/v1/integraciones/whatsapp/webhook/update-order"
 
 
 def configured() -> bool:
@@ -49,6 +50,25 @@ def verify(raw_body: bytes, header: str, now: Optional[float] = None) -> bool:
         return False
     expected = sign(raw_body, t).partition("sign=")[2]
     return hmac.compare_digest(expected, parts.get("sign", ""))
+
+
+async def update_order(order: dict) -> str:
+    """Reemplaza productos y total de un pedido pendiente. "ok", "locked" (el
+    restaurante ya lo tomó) o "error"."""
+    if not configured():
+        return "error"
+    body = json.dumps(build_payload(order), ensure_ascii=False).encode()
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(UPDATE_ORDER_URL, content=body,
+                                         headers={"Content-Type": "application/json", HEADER: sign(body)})
+    except httpx.HTTPError as e:
+        log.warning("KITCHAN no responde al actualizar: %s", e.__class__.__name__)
+        return "error"
+    if response.is_success:
+        return "ok"
+    log.warning("KITCHAN rechazó la actualización: HTTP %s %s", response.status_code, response.text[:200])
+    return "locked" if response.status_code == 409 else "error"
 
 
 def build_payload(order: dict) -> dict:

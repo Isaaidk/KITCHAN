@@ -25,6 +25,8 @@ function manejarEvento(evento: EventoPedidoWS) {
     // (Aceptar/Cancelar) directamente sobre el toast.
     addToast(`Nuevo pedido de ${evento.pedido.cliente}`, "normal", evento.pedido);
     if (useSonidoStore.getState().activo) sonarNuevoPedido();
+  } else if (evento.pedido.estado === "NUEVA" && evento.pedido.origen === "WHATSAPP") {
+    addToast(`${evento.pedido.cliente} agregó productos a su pedido`, "normal", evento.pedido);
   } else if (evento.pedido.estado === "CANCELADA") {
     addToast(`Pedido de ${evento.pedido.cliente} cancelado`, "critica");
   } else if (evento.pedido.estado === "LISTA") {

@@ -15,14 +15,14 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-from app import ai, kitchan, sheets  # noqa: E402  (leen variables de entorno al importar)
+from app import ai, inventory, kitchan  # noqa: E402  (leen variables de entorno al importar)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("kitchan_whatsapp")
@@ -126,7 +126,8 @@ def init_db() -> None:
                 pass
         for column in ("delivery_type TEXT NOT NULL DEFAULT ''",
                        "address TEXT NOT NULL DEFAULT ''",
-                       "notes TEXT NOT NULL DEFAULT ''"):
+                       "notes TEXT NOT NULL DEFAULT ''",
+                       "order_id INTEGER NOT NULL DEFAULT 0"):   # pedido al que se está agregando
             try:
                 conn.execute(f"ALTER TABLE checkouts ADD COLUMN {column}")
             except sqlite3.OperationalError:
@@ -135,6 +136,7 @@ def init_db() -> None:
 
 
 init_db()
+inventory.init()
 
 
 def setting(key: str, default: str = "") -> str:
@@ -275,7 +277,7 @@ def create_ai_order(phone: str, first_name: str, last_name: str, payment: str, l
     kitchan_order_id = new_kitchan_order_id()
     with db() as conn:
         cur = conn.execute("""INSERT INTO orders(wa_order_id,customer_phone,customer_name,catalog_id,items_json,total,currency,status,raw_json,created_at,payment_method,kitchan_order_id,delivery_type,delivery_address,order_notes)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (wa_order_id, phone, name, "sheet", json.dumps(items, ensure_ascii=False),
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (wa_order_id, phone, name, "inventory", json.dumps(items, ensure_ascii=False),
                                                         total, currency, "nuevo", "{}", now_iso(), payment, kitchan_order_id,
                                                         delivery_type, address, notes))
         conn.commit()
@@ -356,7 +358,7 @@ def chat_history(phone: str, limit: int = 12) -> list[dict]:
 async def handle_ai_text(to: str, products: list[dict]) -> bool:
     """Responde con Gemini. False si no se pudo (el llamador usa el respaldo)."""
     co = get_checkout(to)
-    in_cart = _cart_lines(json.loads(co["cart_json"]), products) if co and co["step"] in ("more", "adding") else []
+    in_cart = _cart_lines(json.loads(co["cart_json"]), products) if co and co["step"] in ("more", "adding", "append") else []
     result = await ai.reply(chat_history(to), products, in_cart)
     if not result:
         return False
@@ -473,6 +475,11 @@ def _merge_cart(old: list[dict], new: list[dict]) -> list[dict]:
 async def start_checkout(to: str, cart: list[dict]) -> None:
     """Arma (o amplía) el carrito y pregunta si el cliente quiere algo más antes de pedir sus datos."""
     existing = get_checkout(to)
+    if existing and existing["step"] == "append":  # suma a un pedido ya enviado
+        cart = _merge_cart(json.loads(existing["cart_json"]), cart)
+        save_checkout(to, step="append", cart_json=json.dumps(cart))
+        await ask_append(to, cart)
+        return
     if existing and existing["step"] in ("more", "adding"):
         cart = _merge_cart(json.loads(existing["cart_json"]), cart)
     save_checkout(to, step="more", cart_json=json.dumps(cart), first_name="", last_name="", payment="",
@@ -481,13 +488,13 @@ async def start_checkout(to: str, cart: list[dict]) -> None:
 
 
 async def ask_more(to: str, cart: list[dict]) -> None:
-    lines = _cart_lines(cart, await sheets.get_products())
+    lines = _cart_lines(cart, await inventory.get_products())
     resumen = "\n".join(f"• {q} × {p['title']}" + (f" _({n})_" if n else "") for p, q, n in lines)
     await send_buttons(to, f"🛒 Hasta ahora llevas:\n{resumen}\n\n¿Quieres agregar algo más?", MORE_BUTTONS)
 
 
 async def ask_custom(to: str, cart: list[dict], index: int) -> None:
-    by_id = {p["id"].lower(): p for p in await sheets.get_products()}
+    by_id = {p["id"].lower(): p for p in await inventory.get_products()}
     line = cart[index]
     title = by_id[line["product_id"].lower()]["title"] if line["product_id"].lower() in by_id else line["product_id"]
     await send_buttons(to, f"✏️ *{title}* × {line['quantity']}\n¿Lo quieres con alguna especificación? "
@@ -504,7 +511,7 @@ async def continue_after_cart(to: str, start: int = 0) -> None:
             await ask_custom(to, cart, i)
             return
     save_checkout(to, step="first_name")
-    await send_whatsapp_text(to, "📝 Para registrar tu pedido necesito unos datos.\n\n¿Cuál es tu *nombre*? (puedes escribir *cancelar* en cualquier momento)")
+    await send_whatsapp_text(to, "📝 Para registrar tu pedido necesito unos datos.\n\n¿Cuál es tu *nombre y apellido*? (puedes escribir *cancelar* en cualquier momento)")
 
 
 def _cart_lines(cart: list[dict], products: list[dict]) -> list[tuple[dict, int, str]]:
@@ -536,12 +543,126 @@ async def ask_notes(to: str) -> None:
 
 
 async def show_summary(to: str, co: dict) -> None:
-    lines = _cart_lines(json.loads(co["cart_json"]), await sheets.get_products())
+    lines = _cart_lines(json.loads(co["cart_json"]), await inventory.get_products())
     await send_buttons(to, _summary(co, lines, to), CONFIRM_BUTTONS)
+
+
+async def add_picked_product(to: str, reply_id: str, products: list[dict]) -> bool:
+    """Respaldo sin IA: elegir un producto en la lista lo agrega al carrito (1 unidad)."""
+    if not any(p["id"] == reply_id and p["available"] for p in products):
+        return False
+    await start_checkout(to, [{"product_id": reply_id, "quantity": 1, "notes": ""}])
+    return True
+
+
+APPEND_BUTTONS = [("ad:confirm", "✅ Confirmar"), ("ad:more", "➕ Otro"), ("ad:cancel", "❌ Cancelar")]
+APPEND_WORDS = {"agregar", "añadir", "agregar productos", "agregar algo", "quiero agregar", "quiero agregar algo"}
+
+
+def pending_order(phone: str) -> sqlite3.Row | None:
+    """Último pedido del bot que el restaurante todavía no ha aceptado."""
+    with db() as conn:
+        return conn.execute("SELECT * FROM orders WHERE customer_phone=? AND status='nuevo' AND wa_order_id LIKE 'ai:%' "
+                            "ORDER BY id DESC LIMIT 1", (phone,)).fetchone()
+
+
+async def start_append(to: str) -> None:
+    order = pending_order(to)
+    if not order:
+        await send_whatsapp_text(to, "No tienes un pedido pendiente al que agregar. Si el restaurante ya lo aceptó, "
+                                     "escribe *menú* para hacer uno nuevo. ☕")
+        return
+    save_checkout(to, step="append", cart_json="[]", order_id=order["id"])
+    await send_whatsapp_text(to, f"¿Qué quieres agregar al pedido #{order['id']}? Escríbelo o elige del menú.")
+    await send_menu_list(to, await inventory.get_products())
+
+
+async def ask_append(to: str, cart: list[dict]) -> None:
+    lines = _cart_lines(cart, await inventory.get_products())
+    extra = sum(p["price"] * q for p, q, _ in lines)
+    resumen = "\n".join(f"• {q} × {p['title']}" + (f" _({n})_" if n else "") for p, q, n in lines)
+    await send_buttons(to, f"➕ Vas a agregar:\n{resumen}\n\n*Adicional:* {extra:.2f}", APPEND_BUTTONS)
+
+
+def _merge_items(items: list[dict], lines: list[tuple[dict, int, str]]) -> list[dict]:
+    merged = [dict(i) for i in items]
+    for p, qty, notes in lines:
+        for item in merged:
+            if item["product_retailer_id"] == p["id"] and (item.get("notes") or "") == notes and item["unit_price"] == p["price"]:
+                item["quantity"] += qty
+                item["line_total"] = item["unit_price"] * item["quantity"]
+                break
+        else:
+            merged.append({"product_retailer_id": p["id"], "title": p["title"], "quantity": qty, "unit_price": p["price"],
+                           "line_total": p["price"] * qty, "currency": p["currency"], "notes": notes})
+    return merged
+
+
+async def finalize_append(to: str, co: dict) -> None:
+    if not clear_checkout(to, only_step="append"):  # otra confirmación ya lo procesó
+        return
+    lines = _cart_lines(json.loads(co["cart_json"]), await inventory.get_products())
+    if not lines:
+        await send_whatsapp_text(to, "No había nada que agregar; tu pedido queda como estaba.")
+        return
+    order = pending_order(to)
+    if not order or order["id"] != co["order_id"]:
+        await send_whatsapp_text(to, "El restaurante ya tomó tu pedido y no se puede cambiar. Escribe *menú* para pedir aparte. ☕")
+        return
+    # KITCHAN debe tener el pedido original antes de poder actualizarlo.
+    if not await sync_order_to_kitchan(order["id"]):
+        await send_whatsapp_text(to, "No pude comunicarme con el restaurante; tu pedido queda como estaba. Intenta en un momento.")
+        return
+    added = [{"product_id": p["id"], "quantity": q} for p, q, _ in lines]
+    problems = await inventory.change_stock(added, -1)
+    if problems:
+        await send_whatsapp_text(to, "Lo siento, no pude agregarlo: " + "; ".join(problems) + ".")
+        return
+    items = _merge_items(json.loads(order["items_json"]), lines)
+    total = round(sum(i["line_total"] for i in items), 2)
+    updated = _order_for_kitchan(order) | {"items": items, "total": total}
+    # shortcut: si KITCHAN aplica el cambio pero la respuesta se pierde, el bot repone el stock
+    # y conserva la lista anterior; conciliar ambos si la red local deja de ser confiable.
+    result = await kitchan.update_order(updated)
+    if result != "ok":
+        await inventory.change_stock(added, +1)
+        await send_whatsapp_text(to, "El restaurante ya tomó tu pedido y no se puede cambiar. Escribe *menú* para pedir aparte. ☕"
+                                 if result == "locked" else
+                                 "No pude comunicarme con el restaurante; tu pedido queda como estaba. Intenta en un momento.")
+        return
+    with db() as conn:
+        conn.execute("UPDATE orders SET items_json=?, total=? WHERE id=?",
+                     (json.dumps(items, ensure_ascii=False), total, order["id"]))
+        conn.commit()
+    await send_buttons(to, f"✅ Listo, lo agregamos al pedido #{order['id']}. *Nuevo total:* {total:.2f} {order['currency']}",
+                       [("ad:start", "➕ Agregar algo")])
+
+
+async def handle_append(to: str, text: str, reply_id: str, co: dict) -> None:
+    if reply_id == "ad:cancel" or text.strip().lower() in {"cancelar", "cancel", "salir"}:
+        clear_checkout(to)
+        await send_whatsapp_text(to, "De acuerdo, tu pedido queda como estaba. ☕")
+        return
+    if reply_id == "ad:confirm":
+        await finalize_append(to, co)
+        return
+    products = await inventory.get_products()
+    if await add_picked_product(to, reply_id, products):
+        return
+    if not reply_id and setting("ai_enabled", "true").lower() == "true" and ai.configured():
+        try:
+            if await handle_ai_text(to, products):
+                return
+        except Exception:
+            log.exception("Fallo en la IA al agregar a un pedido")
+    await send_menu_list(to, products)
 
 
 async def handle_checkout(to: str, text: str, reply_id: str, co: dict) -> None:
     t = text.strip()
+    if co["step"] == "append":
+        await handle_append(to, text, reply_id, co)
+        return
     if reply_id == "co:cancel" or t.lower() in {"cancelar", "cancel", "salir"}:
         clear_checkout(to)
         await send_whatsapp_text(to, "Pedido cancelado. No se descontó nada. Escribe *menú* cuando quieras pedir de nuevo. ☕")
@@ -551,7 +672,7 @@ async def handle_checkout(to: str, text: str, reply_id: str, co: dict) -> None:
         if reply_id == "more:yes":
             save_checkout(to, step="adding")
             await send_whatsapp_text(to, "Claro 😊 ¿Qué más te gustaría agregar? Escríbemelo o elige del menú.")
-            products = await sheets.get_products()
+            products = await inventory.get_products()
             if products:
                 await send_menu_list(to, products)
             return
@@ -560,13 +681,13 @@ async def handle_checkout(to: str, text: str, reply_id: str, co: dict) -> None:
             return
         # Texto libre: la IA entiende qué agrega y start_checkout lo suma al carrito.
         handled = False
-        products = await sheets.get_products()
+        products = await inventory.get_products()
         if products and setting("ai_enabled", "true").lower() == "true" and ai.configured():
             try:
                 handled = await handle_ai_text(to, products)
             except Exception:
                 log.exception("Fallo en la IA al ampliar el carrito")
-        if not handled:
+        if not handled and not await add_picked_product(to, reply_id, products):
             await send_whatsapp_text(to, "No pude entender qué agregar. Elige un producto del menú 👇")
             if products:
                 await send_menu_list(to, products)
@@ -586,18 +707,15 @@ async def handle_checkout(to: str, text: str, reply_id: str, co: dict) -> None:
         save_checkout(to, step=step, cart_json=json.dumps(cart))
         await continue_after_cart(to, index + 1)
         return
-    if step in ("first_name", "last_name"):
-        label = "nombre" if step == "first_name" else "apellido"
-        if reply_id or not (2 <= len(t) <= 40) or re.search(r"\d", t):
-            await send_whatsapp_text(to, f"Por favor escribe tu *{label}* con letras (2 a 40 caracteres).")
+    if step in ("first_name", "last_name"):  # "last_name": pedidos que quedaron a medias
+        words = [w.capitalize() for w in t.split()]
+        if reply_id or len(words) < 2 or not (5 <= len(t) <= 80) or re.search(r"\d", t):
+            await send_whatsapp_text(to, "Por favor escribe tu *nombre y apellido* en un solo mensaje (ej. _Ana Pérez_).")
             return
-        t = " ".join(w.capitalize() for w in t.split())
-        if step == "first_name":
-            save_checkout(to, step="last_name", first_name=t)
-            await send_whatsapp_text(to, f"Gracias, {t}. ¿Cuál es tu *apellido*?")
-        else:
-            save_checkout(to, step="delivery", last_name=t)
-            await send_buttons(to, "🛵 ¿Cómo quieres recibir tu pedido?", DELIVERY_BUTTONS)
+        # Con cuatro palabras o más se asumen dos nombres y el resto apellidos.
+        cut = 2 if len(words) >= 4 else 1
+        save_checkout(to, step="delivery", first_name=" ".join(words[:cut]), last_name=" ".join(words[cut:]))
+        await send_buttons(to, "🛵 ¿Cómo quieres recibir tu pedido?", DELIVERY_BUTTONS)
         return
     if step == "delivery":
         if reply_id not in DELIVERY_TYPES:
@@ -647,27 +765,20 @@ async def handle_checkout(to: str, text: str, reply_id: str, co: dict) -> None:
 async def finalize_checkout(to: str, co: dict) -> None:
     if not clear_checkout(to, only_step="confirm"):  # otra confirmación ya lo procesó
         return
-    products = await sheets.get_products(force=True)
+    products = await inventory.get_products()
     lines = _cart_lines(json.loads(co["cart_json"]), products)
-    problems = await sheets.change_stock([{"product_id": p["id"], "quantity": q} for p, q, _ in lines], -1) if lines else ["El pedido está vacío"]
+    problems = await inventory.change_stock([{"product_id": p["id"], "quantity": q} for p, q, _ in lines], -1) if lines else ["El pedido está vacío"]
     if problems:
         await send_whatsapp_text(to, "Lo siento, no pude completar el pedido: " + "; ".join(problems) + ". Escribe *menú* para elegir de nuevo.")
         return
     order = create_ai_order(to, co["first_name"], co["last_name"], co["payment"], lines,
                             delivery_type=co.get("delivery_type", ""), address=co.get("address", ""), notes=co.get("notes", ""))
     entrega = DELIVERY_LABEL.get(order["delivery_type"], "")
-    await send_whatsapp_text(to, f"✅ ¡Pedido #{order['number']} recibido, {co['first_name']}! Total: {order['total']:.2f} {order['currency']} ({co['payment']}"
+    await send_buttons(to, f"✅ ¡Pedido #{order['number']} recibido, {co['first_name']}! Total: {order['total']:.2f} {order['currency']} ({co['payment']}"
                                  + (f", {entrega.lower()}" if entrega else "")
-                                 + "). Estamos esperando la confirmación del restaurante y te avisaremos por aquí. ☕")
+                                 + "). Estamos esperando la confirmación del restaurante y te avisaremos por aquí. ☕", [("ad:start", "➕ Agregar algo")])
     await notify_order(order)
     await sync_order_to_kitchan(order["number"])
-    try:
-        await sheets.append_order([
-            now_iso(), order["number"], order["first_name"], order["last_name"], to,
-            "; ".join(f"{i['quantity']}x {i['title']}" + (f" ({i['notes']})" if i.get("notes") else "") for i in order["items"]),
-            f"{order['total']:.2f}", order["currency"], order["payment_method"], "nuevo"])
-    except Exception:
-        log.exception("No se pudo registrar el pedido %s en la hoja", order["number"])
 
 
 def parse_order_message(message: dict, customer_phone: str, customer_name: str) -> dict | None:
@@ -714,7 +825,7 @@ async def handle_catalog_order(phone: str, customer_name: str, message: dict) ->
     disponibles, pasa por el mismo checkout que el chat (nombre, entrega, dirección, pago,
     especificaciones); si no, se registra tal cual llegó para que el restaurante lo revise."""
     try:
-        products = await sheets.get_products()
+        products = await inventory.get_products()
     except Exception:
         log.exception("No se pudo leer el menú para el pedido del catálogo")
         products = []
@@ -773,21 +884,26 @@ async def handle_customer_text(to: str, text: str, reply_id: str = "") -> None:
     if co:
         await handle_checkout(to, text, reply_id, co)
         return
-    if reply_id.startswith(("co:", "pay:", "dl:", "nt:", "more:", "cu:")):  # botón de un pedido ya procesado o cancelado
+    if reply_id == "ad:start" or (not reply_id and normalized.strip(" .!¡") in APPEND_WORDS):
+        await start_append(to)
+        return
+    if reply_id.startswith(("ad:", "co:", "pay:", "dl:", "nt:", "more:", "cu:")):  # botón de un pedido ya procesado o cancelado
         await send_whatsapp_text(to, "Ese pedido ya fue procesado. Escribe *menú* si quieres hacer uno nuevo. ☕")
         return
     if setting("ai_enabled", "true").lower() == "true" and ai.configured():
-        products = await sheets.get_products()
+        products = await inventory.get_products()
         if products:
             try:
                 if await handle_ai_text(to, products):
                     return
             except Exception:
                 log.exception("Fallo en la respuesta con IA; se usa el respaldo")
+    if reply_id and await add_picked_product(to, reply_id, await inventory.get_products()):
+        return
     menu_words ={"hola", "buenas", "buenos días", "buenas tardes", "buenas noches", "menu", "menú", "ver menu", "ver menú", "carta", "catalogo", "catálogo", "pedir", "hacer pedido", "inicio"}
     if normalized in menu_words or any(word in normalized for word in ("ver menu", "ver menú", "mostrar menú", "mostrar menu")):
         try:
-            products = await sheets.get_products()
+            products = await inventory.get_products()
             if products:
                 await send_menu_list(to, products)
             else:
@@ -821,6 +937,17 @@ def verify_signature(raw_body: bytes, signature: str) -> bool:
         return False
     expected = "sha256=" + hmac.new(APP_SECRET.encode(), raw_body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature)
+
+
+# Lo único que se publica en internet: el webhook de Meta, /health y los avisos firmados de KITCHAN.
+@app.middleware("http")
+async def panel_only_local(request: Request, call_next):
+    path = request.url.path
+    if path not in ("/webhook", "/health") and not path.startswith("/api/kitchan/"):
+        through_tunnel = "cf-connecting-ip" in request.headers or "x-forwarded-for" in request.headers
+        if through_tunnel or request.url.hostname not in ("127.0.0.1", "localhost"):
+            return JSONResponse({"detail": "El panel solo está disponible en este equipo"}, status_code=403)
+    return await call_next(request)
 
 
 @app.get("/", include_in_schema=False)
@@ -1004,7 +1131,7 @@ async def restock_if_bot_order(order: sqlite3.Row) -> None:
     """Solo los pedidos creados por el bot descontaron stock de la hoja."""
     if (order["wa_order_id"] or "").startswith("ai:"):
         items = [{"product_id": i["product_retailer_id"], "quantity": i["quantity"]} for i in json.loads(order["items_json"] or "[]")]
-        await sheets.change_stock(items, +1)
+        await inventory.change_stock(items, +1)
 
 
 # Decisión del restaurante en KITCHAN -> (estado local, mensaje al cliente)
@@ -1048,32 +1175,27 @@ async def kitchan_order_status(kitchan_order_id: str, request: Request) -> dict:
     return {"ok": True}
 
 
-class StockRequest(BaseModel):
-    stock: int = Field(ge=0, le=100000)
+class ProductRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=300)
+    price: float = Field(ge=0, le=10000)
+    currency: str = Field(default="USD", pattern="^[A-Z]{3}$")
+    image_link: str = Field(default="", max_length=1000, pattern="^(https://.*)?$")
+    stock: int | None = Field(default=None, ge=0, le=100000)
+    available: bool = True
 
 
 @app.get("/api/products")
-async def api_products(refresh: bool = False) -> dict:
-    return {"products": await sheets.get_products(force=refresh), "stock_writable": sheets.writable()}
+async def api_products() -> dict:
+    return {"products": await inventory.get_products()}
 
 
-@app.patch("/api/products/{product_id}/stock")
-async def api_set_stock(product_id: str, body: StockRequest) -> dict:
-    try:
-        return {"ok": True, "product": await sheets.set_stock(product_id, body.stock)}
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Producto no encontrado")
-    except RuntimeError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-
-
-@app.post("/api/products/init-stock")
-async def api_init_stock(default: int = 20) -> dict:
-    try:
-        await sheets.init_stock_column(max(0, default))
-    except RuntimeError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    return {"ok": True, "products": await sheets.get_products()}
+@app.put("/api/products/{product_id}")
+async def api_save_product(product_id: str, body: ProductRequest) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,50}", product_id):
+        raise HTTPException(status_code=422, detail="El código solo admite letras, números, guion y guion bajo")
+    await inventory.save_product({"id": product_id, **body.model_dump()})
+    return {"ok": True}
 
 
 @app.put("/api/ai")
@@ -1104,7 +1226,6 @@ async def status() -> dict:
         "auto_reply_enabled": setting("auto_reply_enabled", "false").lower() == "true",
         "ai_enabled": setting("ai_enabled", "true").lower() == "true",
         "gemini_key_present": ai.configured(),
-        "sheet_stock_writable": sheets.writable(),
         "order_notification_phone_configured": bool(setting("order_notification_phone", ORDER_NOTIFICATION_PHONE)),
         "kitchan_configured": kitchan.configured(),
         "kitchan_url": kitchan.KITCHAN_API_URL,

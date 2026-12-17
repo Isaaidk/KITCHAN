@@ -111,3 +111,10 @@ El bot sigue siendo un servicio independiente (puerto **8001**; el backend de KI
 Variables (`.env`): `KITCHAN_API_URL`, `KITCHAN_BOT_SECRET` (igual a `WHATSAPP_BOT_SECRET` del backend) y `KITCHAN_STORE_ID` (clave en `WHATSAPP_STORE_ID_MAP` del backend → `restaurante_id`). Las firmas HMAC-SHA256 (`X-Kitchan-Signature: t=<ts>,sign=<hex>`) caducan a los 5 minutos.
 
 Si KITCHAN está caído, el pedido queda guardado y el bot reintenta cada 30 s (máx. 20 intentos); `/api/status` muestra `orders_pending_kitchan`. KITCHAN es idempotente por `order_id`, así que un reintento nunca duplica el pedido.
+
+## Menú, inventario y cambios a un pedido
+
+- El menú y el stock están en la tabla `products` de `data/whatsapp.db`. La primera vez se llena con `menu_inicial.csv`; después se edita en el panel.
+- El panel y sus rutas `/api/*` solo responden en este equipo (`http://127.0.0.1:8001`). Por el túnel solo pasan `/webhook`, `/health` y los avisos firmados de KITCHAN.
+- El cliente puede agregar productos (botón **Agregar algo** o escribiendo *agregar*) mientras el restaurante no haya aceptado el pedido.
+- Comprobación rápida: `python tests/check_pedidos.py`.

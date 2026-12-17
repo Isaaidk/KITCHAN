@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Optional
-from src.kitchan.modules.pedidos.domain.entities import Pedido
+from src.kitchan.modules.pedidos.domain.entities import Pedido, PedidoItem
 
 
 class PedidoRepositoryPort(ABC):
@@ -38,6 +38,12 @@ class PedidoRepositoryPort(ABC):
         Retorna True si fue exitoso, False si el pedido no existe.
         """
         pass
+
+    @abstractmethod
+    async def actualizar_items_pendiente(
+        self, pedido_id: str, items: list[PedidoItem], total: float
+    ) -> bool:
+        """Reemplaza productos y total solo si el pedido sigue en NUEVA."""
 
     @abstractmethod
     async def buscar_por_id_externo(

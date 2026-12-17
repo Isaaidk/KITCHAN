@@ -66,6 +66,34 @@ class PedidosIntegracionesAdapter(OrderDispatcherPort):
 
         return pedido_id
 
+    async def dispatch_order_items_update(self, order_dto: KitchanOrderDTO) -> bool:
+        repositorio = self.use_case.repository
+        pedido = await repositorio.buscar_por_id_externo(
+            order_dto.plataforma, order_dto.id_externo
+        )
+        if pedido is None or str(pedido.restaurante_id) != str(
+            order_dto.restaurante_id
+        ):
+            return False
+        items = [
+            PedidoItem(
+                nombre=item.nombre,
+                cantidad=item.cantidad,
+                precio_unitario=item.precio_unitario,
+                notas=item.notas_especiales,
+            )
+            for item in order_dto.items
+        ]
+        if not await repositorio.actualizar_items_pendiente(
+            pedido.id, items, order_dto.total
+        ):
+            return False
+        if self.use_case.notificador is not None:
+            await self.use_case.notificador.notificar_pedido_actualizado(
+                await repositorio.buscar_por_id(pedido.id)
+            )
+        return True
+
     async def dispatch_order_status_update(
         self, origen: str, id_externo: str, nuevo_estado: str
     ) -> bool:

@@ -39,6 +39,15 @@ class MemoryPedidoRepository(PedidoRepositoryPort):
         pedido.estado = nuevo_estado
         return True
 
+    async def actualizar_items_pendiente(
+        self, pedido_id: str, items: list, total: float
+    ) -> bool:
+        pedido = self.db.get(pedido_id)
+        if pedido is None or pedido.estado != EstadoPedido.NUEVA:
+            return False
+        pedido.items, pedido.total = items, total
+        return True
+
     async def actualizar_estado_entrega(
         self, pedido_id: str, estado_entrega: str
     ) -> bool:

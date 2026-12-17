@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.kitchan.core.contexto_usuario import usuario_actual_id
-from src.kitchan.modules.pedidos.domain.entities import EstadoPedido, Pedido
+from src.kitchan.modules.pedidos.domain.entities import EstadoPedido, Pedido, PedidoItem
 from src.kitchan.modules.pedidos.domain.exceptions import PedidoDuplicadoError
 from src.kitchan.modules.pedidos.domain.ports import PedidoRepositoryPort
 from src.kitchan.modules.pedidos.infrastructure.models import PedidoModel
@@ -53,6 +53,23 @@ class PostgresPedidoRepository(PedidoRepositoryPort):
             .values(**self._valores_de_actualizacion(nuevo_estado))
         )
         await self.session.commit()
+        return resultado.rowcount > 0
+
+    async def actualizar_items_pendiente(
+        self, pedido_id: str, items: list[PedidoItem], total: float
+    ) -> bool:
+        # La condición de estado va en el UPDATE: si el restaurante acepta a la
+        # vez, el cambio no se aplica.
+        resultado = await self.session.execute(
+            update(PedidoModel)
+            .where(
+                PedidoModel.id == uuid.UUID(str(pedido_id)),
+                PedidoModel.estado == EstadoPedido.NUEVA.value,
+            )
+            .values(items=[item.model_dump() for item in items], total=total)
+        )
+        await self.session.commit()
+        self.session.expire_all()
         return resultado.rowcount > 0
 
     @staticmethod

@@ -68,6 +68,16 @@ class WhatsAppWebhookUseCase:
             nota_cliente=payload.order_notes,
         )
 
+    async def actualizar_pedido(self, payload: WhatsAppOrderPayload) -> bool:
+        """Reemplaza productos y total; solo si el pedido sigue pendiente."""
+        restaurante_id = await self.store_mapping.get_restaurante_id(
+            payload.store_id
+        )
+        if not restaurante_id:
+            return False
+        pedido = self.map_whatsapp_to_kitchan(payload, restaurante_id)
+        return await self.order_dispatcher.dispatch_order_items_update(pedido)
+
     async def procesar_nuevo_pedido(self, payload: WhatsAppOrderPayload) -> bool:
         """True si el pedido quedó registrado (o ya lo estaba); False si la
         tienda no pertenece a ningún restaurante."""
