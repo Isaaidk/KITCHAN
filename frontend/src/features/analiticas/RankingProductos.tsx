@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { moneda, numero } from "../../shared/utils/formato";
 import type { ProductoVendido } from "./types";
 import styles from "./Compartido.module.css";
@@ -12,7 +13,7 @@ interface Props {
   vacio: string;
 }
 
-/** Lista numerada de platos con una barra proporcional a las unidades vendidas. */
+/** Platos en tarjetas cuyo fondo muestra la proporción frente al primero; en "menos", lista simple. */
 export default function RankingProductos({ items, menos = false, porVentas = false, vacio }: Props) {
   if (items.length === 0) {
     return (
@@ -26,9 +27,12 @@ export default function RankingProductos({ items, menos = false, porVentas = fal
   const maximo = Math.max(...items.map(medida), 1);
   return (
     <ol className={`${styles.ranking} ${menos ? styles.menos : ""}`}>
-      {items.map((item, i) => (
-        <li key={item.nombre} className={styles.puesto}>
-          <span className={styles.posicion}>{i + 1}</span>
+      {items.map((item) => (
+        <li
+          key={item.nombre}
+          className={styles.puesto}
+          style={{ "--parte": `${(medida(item) / maximo) * 100}%` } as CSSProperties}
+        >
           <span className={styles.puestoNombre} title={item.nombre}>
             {item.nombre}
           </span>
@@ -42,9 +46,6 @@ export default function RankingProductos({ items, menos = false, porVentas = fal
                 <strong>{numero(item.cantidad)}</strong> {item.cantidad === 1 ? "unidad" : "unidades"} por {moneda(item.ventas)}
               </>
             )}
-          </span>
-          <span className={styles.barraFondo} aria-hidden="true">
-            <span className={styles.barraRelleno} style={{ width: `${(medida(item) / maximo) * 100}%` }} />
           </span>
         </li>
       ))}

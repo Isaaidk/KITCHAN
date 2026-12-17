@@ -25,6 +25,12 @@ const PATHS = {
       <path d="m7 15 4-4 3 3 5-6" />
     </>
   ),
+  usuario: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </>
+  ),
   usuarios: (
     <>
       <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import CanalLogo from "../../shared/components/CanalLogo";
 import CargandoGorro from "../../shared/components/CargandoGorro";
@@ -190,10 +190,23 @@ function Productos({ datos }: { datos: DashboardPedidos }) {
             <p className={compartido.panelSub}>Se reconocen porque su nombre incluye la palabra “combo”</p>
           </div>
         </div>
-        <RankingProductos
-          items={datos.combos_mas_vendidos}
-          vacio="Todavía no hay combos vendidos en este periodo."
-        />
+        {datos.combos_mas_vendidos.length === 0 ? (
+          <div className={compartido.vacio}>
+            <span>Todavía no hay combos vendidos en este periodo.</span>
+          </div>
+        ) : (
+          <ul className={styles.combos}>
+            {datos.combos_mas_vendidos.map((c) => (
+              <li key={c.nombre}>
+                <span>{c.nombre}</span>
+                <small>
+                  {numero(c.cantidad)} {c.cantidad === 1 ? "unidad" : "unidades"}
+                </small>
+                <strong>{moneda(c.ventas)}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </>
   );
@@ -261,9 +274,12 @@ export function Horarios({ datos }: { datos: DashboardPedidos }) {
   );
 }
 
+const TONOS_CLIENTES = ["var(--color-teal)", "var(--color-amber)", "var(--color-primary)"];
+
 export function Clientes({ datos }: { datos: DashboardPedidos }) {
   const c = datos.clientes;
-  const maximo = Math.max(...c.distribucion.map((d) => d.clientes), 1);
+  // shortcut: hasta 60 figuras; con más clientes cada una representa a varios.
+  const porFigura = Math.max(1, Math.ceil(c.clientes_unicos / 60));
   return (
     <section className={compartido.panel} aria-labelledby="an-clientes">
       <div className={compartido.panelCabecera}>
@@ -297,14 +313,20 @@ export function Clientes({ datos }: { datos: DashboardPedidos }) {
             </div>
           </dl>
 
-          <ul className={styles.distribucion} aria-label="Clientes según cuántas veces compraron">
-            {c.distribucion.map((d) => (
-              <li key={d.etiqueta}>
-                <span className={styles.distribucionEtiqueta}>{d.etiqueta}</span>
-                <span className={styles.distribucionFondo} aria-hidden="true">
-                  <span className={styles.distribucionRelleno} style={{ width: `${(d.clientes / maximo) * 100}%` }} />
+          <div className={styles.figuras} aria-hidden="true">
+            {c.distribucion.flatMap((d, i) =>
+              Array.from({ length: Math.ceil(d.clientes / porFigura) }, (_, n) => (
+                <span key={`${d.etiqueta}-${n}`} style={{ color: TONOS_CLIENTES[i % TONOS_CLIENTES.length] }}>
+                  <Icon name="usuario" size={22} />
                 </span>
-                <span className={styles.distribucionNumero}>{numero(d.clientes)}</span>
+              )),
+            )}
+          </div>
+          <ul className={styles.leyenda} aria-label="Clientes según cuántas veces compraron">
+            {c.distribucion.map((d, i) => (
+              <li key={d.etiqueta} style={{ "--tono": TONOS_CLIENTES[i % TONOS_CLIENTES.length] } as CSSProperties}>
+                <strong>{numero(d.clientes)}</strong>
+                {d.etiqueta}
               </li>
             ))}
           </ul>
